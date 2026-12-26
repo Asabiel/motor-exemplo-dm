@@ -1,93 +1,68 @@
-# motor-exemplo-dm — Repositório de Produção de um Motor Apache KIE DMN (GitOps)
+# motor-exemplo-dm — Configuração de Produção de um Motor Apache KIE DMN (Portal-First)
 
-Exemplo enxuto do que **realmente deve existir** no repositório de produção de um motor **Apache KIE DMN (`APACHE_KIE_DMN`)** na **Plataforma Interna de Decisão** (**Azure AKS** ou **AWS EKS**): apenas o contrato DMN, o arquivo `.dmn` com DRD visual, os cenários de regressão, os `values` por ambiente e a esteira CI/CD — **zero código Java e zero duplicação de infraestrutura**.
+Este repositório segue exatamente a arquitetura real da **Plataforma Interna de Decisão** com o **Portal em produção**:
 
-- **Motor de exemplo:** `motor-credito-dmn-exemplo` (`APACHE_KIE_DMN`, `tenantId: default`)
-- **Modelo DRD:** `MotorCreditoDmnExemploDRD` (`PontuacaoPerfil` + `BonusRelacionamento` → `DecisaoCreditoFinal`)
-- **Descoberta automática:** o Helm Chart central da plataforma publica o `Service` `<engineKey>-kie-runtime` (`motor-credito-dmn-exemplo-kie-runtime:8081`), descoberto automaticamente pelo `decision-gateway` (`GATEWAY_K8S_DNS_ENABLED=true`).
-- **Suporte opcional a ML (`US-028`):** motores `APACHE_KIE_DMN` aceitam modelos **PMML e ONNX** vinculados via Control Plane.
+- **Portal + MongoDB (PRD)** são a única fonte de verdade do **modelo DMN (DRD, FEEL, DMNDI), cenários de regressão (`US-020`), modelos ML PMML/ONNX (`US-028`), versões, aprovação 4-olhos e promoções**.
+- **Este repositório** serve exclusivamente para **provisionar, conectar, dimensionar e escalar o pod do motor** (`kie-engine-runtime`) no Kubernetes (**Azure AKS** ou **AWS EKS**) via ArgoCD ou Flux v2.
 
-## Separação de responsabilidades
+> Não há `engine.yaml`, `rules/*.dmn`, `scenarios/` nem código Java aqui de propósito: eles duplicariam o que já vive no banco do Portal.
 
-| Fica **neste repositório** (time dono do motor) | Fica no **repositório da plataforma / cluster** (Platform Engineering) |
-| :--- | :--- |
-| `engine.yaml` (identidade, namespace/nome DMN, políticas) | Helm Chart central `oci://<registry>/charts/decision-engine-runtime` |
-| `rules/<engineKey>.dmn` (DRD + FEEL + DMNDI) | ArgoCD (`Application` / `ApplicationSet`) ou Flux v2 (`GitRepository` / `HelmRelease`) |
-| `scenarios/regressao.json` (`US-020`) | Imagem base `kie-engine-runtime` (Java 25, Spring Boot, KIE DMN, CVEs) |
-| `deploy/values-{dev,hml,prod}.yaml` | Azure Key Vault CSI / AWS External Secrets Operator + IAM/Workload Identity |
-| Esteira CI (anti-XXE, XML, guardrails) + webhook GitOps (`US-030`) | `docker-compose` / tooling de ambiente local |
-
-## Fluxo de produção
+## Arquitetura real de conexões
 
 ```mermaid
 flowchart LR
-    Dev["Time / PR no GitHub"] --> CI["GitHub Actions\n(anti-XXE, XML DMN, cenários e guardrails prod)"]
-    CI -->|"Merge em main"| CP["Control Plane\nWebhook GitOps HMAC (US-030)\n→ Draft DMN / ChangeRequest"]
-    Repo["GitHub Repo\n(Asabiel/motor-exemplo-dm)"] -->|"Pull contínuo"| GitOps["ArgoCD ou Flux v2\n(no AKS / EKS)"]
-    Chart["Helm Chart Central (OCI)\ndecision-engine-runtime"] --> GitOps
-    GitOps --> K8s["Pod Kubernetes\nmotor-credito-dmn-exemplo-kie-runtime:8081"]
-    CP -->|"Kafka hot-reload"| K8s
-    GW["decision-gateway"] -->|"DNS automático"| K8s
+    Portal["Portal + Control Plane (PRD)\n(Modelo DMN, Cenários, ML PMML/ONNX, 4-olhos)"]
+    Kafka["Kafka\n(kie.rules.published / heartbeat / experiments / audit / async)"]
+    Vault["Azure Key Vault / AWS Secrets Manager\n(APP_AUDIT_MASKING_SALT + SASL/TLS)"]
+    Repo["Este Repo\n(deploy/values-*.yaml)"]
+    GitOps["ArgoCD / Flux v2\n+ Helm Chart central"]
+    Pod["Pod: motor-credito-dmn-exemplo-kie-runtime:8081\n(kie-engine-runtime)"]
+    GW["decision-gateway\n(GATEWAY_K8S_DNS_ENABLED=true)"]
+
+    Repo -->|"Pull contínuo"| GitOps --> Pod
+    Vault -->|"Secret K8s"| Pod
+    Pod -->|"1. Bootstrap HTTP inicial"| Portal
+    Portal -->|"2. Hot-reload / políticas"| Kafka
+    Kafka <-->|"Consume / publica eventos"| Pod
+    GW -->|"DNS automático: <engineKey>-kie-runtime:8081"| Pod
 ```
 
-## Estrutura do repositório (11 arquivos)
+## Estrutura do repositório (7 arquivos)
 
 ```text
 .
 ├── .gitignore
 ├── README.md
-├── engine.yaml                           # Metadados DMN, tenant e políticas (4-olhos, auditoria LGPD, drift)
-├── rules/
-│   └── motor-credito-dmn-exemplo.dmn     # Modelo DMN 1.5 (COLLECT SUM + FEEL + DMNDI visual)
-├── scenarios/
-│   └── regressao.json                    # 4 cenários de regressão (VIP, APROVADO, REVISAO, NEGADO)
 ├── deploy/
-│   ├── values-dev.yaml                   # Overrides DEV
-│   ├── values-hml.yaml                   # Overrides HML
-│   └── values-prod.yaml                  # Overrides PRD (tag imutável, DoNotSchedule, HPA, PDB, ServiceMonitor)
+│   ├── values-dev.yaml     # DEV (1 réplica, readiness.requireSnapshot: false)
+│   ├── values-hml.yaml     # HML (2 réplicas, HPA/PDB, tag imutável)
+│   └── values-prod.yaml    # PRD (3..10 réplicas, DoNotSchedule, HPA, PDB, ServiceMonitor, Secret)
 ├── scripts/
-│   ├── validate-engine.mjs               # Validação DMN, anti-XXE, cenários, segurança e guardrails prod
-│   └── sync-gitops-webhook.mjs           # Envio assinado HMAC-SHA256 ao Control Plane (US-030)
+│   └── validate-values.mjs # Valida conexões, tópicos KIE reais, segurança e guardrails PRD (RN-018)
 └── .github/workflows/
-    └── motor-gitops-ci.yml               # Esteira CI (Node + parse XML) + sync GitOps
+    └── validar-config-motor.yml
 ```
 
-## Como criar um novo motor DMN a partir deste template
+## Checklist de valores para alterar (`[ALTERAR]`) antes de subir em PRD real
 
-1. Ative **Settings → Template repository** neste repositório no GitHub.
-2. No novo repositório gerado, atualize `engineKey`, `modelNamespace` e `modelName` em `engine.yaml`, renomeie `rules/motor-credito-dmn-exemplo.dmn` para `rules/<novo-engine-key>.dmn` e ajuste `deploy/values-{dev,hml,prod}.yaml`.
-3. Valide localmente:
-   ```bash
-   node scripts/validate-engine.mjs
-   ```
-4. Abra o PR e faça merge em `main`.
+| Campo em `deploy/values-*.yaml` | Valor de exemplo no repo | O que colocar em produção |
+| :--- | :--- | :--- |
+| `engineKey` | `motor-credito-dmn-exemplo` | Exatamente a `engineKey` cadastrada no **Portal** |
+| `tenantId` | `default` | `tenantId` dono do motor no Portal (`APP_RUNTIME_TENANT_ID`) |
+| `image.repository` | `registry.sua-empresa.com/plataforma-decisao/kie-engine-runtime` | Endereço real no **Azure ACR**, **AWS ECR** ou **GHCR** |
+| `image.tag` | `"0.1.0"` | Tag imutável da release oficial da imagem `kie-engine-runtime` |
+| `controlPlane.url` | `http://control-plane.plataforma-decisao-prod.svc.cluster.local:8080` | URL/DNS interno real do **Control Plane** em cada ambiente |
+| `kafka.bootstrapServers` | `kafka-prod.sua-empresa.internal:9092` | Endereço real dos brokers Kafka (MSK / Strimzi / Event Hubs / Confluent) |
+| `envFromSecrets` | `["motor-credito-dmn-exemplo-secrets"]` | Nome da Secret sincronizada (mínimo: `APP_AUDIT_MASKING_SALT` e credenciais SASL/TLS do Kafka) |
+| `serviceAccount.annotations` | *(comentado)* | `azure.workload.identity/client-id` (AKS) ou `eks.amazonaws.com/role-arn` (EKS) |
+| `connectors.allowedHosts` | `""` | Allowlist anti-SSRF caso o motor use conectores externos (ex.: `api.bureau.sua-empresa.com`) |
 
-> **Para motor Nativo (Tabela de Decisão JSON):** veja o repositório irmão [Asabiel/motor-exemplo](https://github.com/Asabiel/motor-exemplo).
+> Os nomes dos **tópicos Kafka** em `kafka.topics` (`kie.rules.published.v1`, `kie.rules.published.v1-dlt`, `runtime.heartbeat.v1`, etc.) e o `consumerGroupPrefix` já refletem os valores padrão reais do `kie-engine-runtime` da plataforma — só altere se o seu ambiente usar prefixos diferentes.
 
-## Conectando ao Control Plane (Webhook GitOps — `US-030`)
+## Como colocar o motor DMN no ar em 3 passos
 
-1. Cadastre a integração GitOps do tenant no Control Plane:
-   ```bash
-   curl -X PUT "$CONTROL_PLANE_URL/api/v1/gitops/configs/default" \
-     -H "Content-Type: application/json" \
-     -d '{
-       "repositoryUrl": "https://github.com/Asabiel/motor-exemplo-dm.git",
-       "branch": "main",
-       "pathPrefix": "rules/",
-       "webhookSecretEnvVarName": "GITOPS_WEBHOOK_SECRET_MOTOR_DMN_EXEMPLO",
-       "autoCreateChangeRequest": true,
-       "enabled": true
-     }'
-   ```
-2. Configure no GitHub (**Settings → Secrets and variables → Actions**):
-   - **Variables:** `CONTROL_PLANE_URL`, `GITOPS_CONFIG_ID`
-   - **Secrets:** `GITOPS_WEBHOOK_SECRET`
+1. **No Portal (PRD):** cadastre o motor DMN com a mesma `engineKey`, edite/importe o modelo `.dmn`, vincule modelos PMML/ONNX se necessário (`US-028`), crie os cenários de regressão e publique a `v1`.
+2. **Neste repo:** substitua os campos `[ALTERAR]` em `deploy/values-{dev,hml,prod}.yaml`, rode `node scripts/validate-values.mjs`, ative `STRICT_PROD_ENDPOINTS: "true"` no workflow e abra Pull Request.
+3. **Deploy automático:** após o merge em `main`, o ArgoCD/Flux aplica o Helm Chart central da plataforma com o `values-*.yaml` deste repo. O pod sobe, busca o snapshot DMN `v1` no Control Plane, fica `Ready` e passa a ser alcançado pelo `decision-gateway` em `motor-credito-dmn-exemplo-kie-runtime:8081`.
 
-> Enquanto essas chaves não estiverem definidas, o job `sync-control-plane-gitops` conclui com aviso amigável no *Step Summary* sem falhar a esteira.
-
-## Onboarding no cluster pelo time de Plataforma (AKS / EKS)
-
-O time dono do motor não precisa de `kubeconfig` nem acesso ao cluster. O repositório de infraestrutura da plataforma aponta ArgoCD ou Flux v2 para este repositório combinando com o Helm Chart central OCI:
-
-- **Azure AKS (Flux v2):** `GitRepository` apontando para `https://github.com/Asabiel/motor-exemplo-dm.git` + `HelmRelease` referenciando o chart OCI no ACR e `deploy/values-prod.yaml`. Segredos via **Azure Key Vault CSI** e identidade via **Workload Identity** (`serviceAccount.annotations`).
-- **AWS EKS (ArgoCD):** `ApplicationSet` (SCM Provider filtrando repos `motor-*` com `deploy/values-prod.yaml`) combinando o chart OCI no ECR e `deploy/values-prod.yaml`. Segredos via **External Secrets Operator + AWS Secrets Manager** e identidade via **EKS Pod Identity / IRSA**.
+> **Para motor Nativo (Tabela de Decisão):** veja o repositório irmão [Asabiel/motor-exemplo](https://github.com/Asabiel/motor-exemplo).

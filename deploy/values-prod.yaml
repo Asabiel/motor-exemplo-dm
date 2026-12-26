@@ -1,33 +1,64 @@
-# Consumido pelo Helm Chart central da plataforma (oci://<registry>/charts/decision-engine-runtime)
-# via ArgoCD ou Flux v2 no cluster Kubernetes (Azure AKS / AWS EKS).
+# Configuração de runtime — Ambiente PRD (Motor Apache KIE DMN)
+# Fonte de verdade do modelo DMN, cenários, modelos ML (PMML/ONNX) e aprovações: Portal + MongoDB.
+# Consumido pelo Helm Chart central da plataforma (decision-engine-runtime) via ArgoCD/Flux.
+# Service DNS exposto automaticamente para o decision-gateway: motor-credito-dmn-exemplo-kie-runtime:8081
 
-engineKey: motor-credito-dmn-exemplo
+engineKey: motor-credito-dmn-exemplo # [ALTERAR] deve ser idêntica à engineKey cadastrada no Portal
 engineType: APACHE_KIE_DMN
-tenantId: default
+tenantId: default                    # [ALTERAR] tenant cadastrado no Portal (APP_RUNTIME_TENANT_ID)
 
 image:
-  # Azure ACR: <registro>.azurecr.io/plataforma-decisao/kie-engine-runtime
-  # AWS ECR:   <account>.dkr.ecr.<regiao>.amazonaws.com/plataforma-decisao/kie-engine-runtime
-  repository: ghcr.io/plataforma-decisao/kie-engine-runtime
-  tag: "0.1.0"
+  # [ALTERAR] Azure ACR: <registro>.azurecr.io/plataforma-decisao/kie-engine-runtime
+  # [ALTERAR] AWS ECR:   <account>.dkr.ecr.<regiao>.amazonaws.com/plataforma-decisao/kie-engine-runtime
+  repository: registry.sua-empresa.com/plataforma-decisao/kie-engine-runtime
+  tag: "0.1.0"                       # [ALTERAR] tag imutável da release oficial da plataforma (nunca "latest")
   pullPolicy: IfNotPresent
 
 replicaCount: 3
-controlPlaneUrl: http://control-plane.plataforma-decisao-prod.svc.cluster.local:8080
-kafkaBootstrapServers: kafka-bootstrap.infra-prod.svc.cluster.local:9092
-readinessRequireSnapshot: true
+shutdownTimeout: 30s
+terminationGracePeriodSeconds: 45
+
+controlPlane:
+  url: http://control-plane.plataforma-decisao-prod.svc.cluster.local:8080 # [ALTERAR] URL interna real do Control Plane em PRD
+  connectTimeoutMs: 2000
+  readTimeoutMs: 3000
+
+kafka:
+  bootstrapServers: kafka-prod.sua-empresa.internal:9092 # [ALTERAR] brokers Kafka reais de PRD (MSK / Event Hubs / Confluent / Strimzi)
+  consumerGroupPrefix: plataforma-decisao.kie-engine-runtime
+  topics:
+    kieRulesPublished: plataforma-decisao.kie.rules.published.v1
+    kieRulesPublishedDlt: plataforma-decisao.kie.rules.published.v1-dlt
+    runtimeHeartbeat: plataforma-decisao.runtime.heartbeat.v1
+    experimentsPolicy: plataforma-decisao.experiments.policy.v1
+    experimentsShadow: plataforma-decisao.experiments.shadow.v1
+    decisionsAudit: plataforma-decisao.decisions.audit.v1
+    decisionsInput: plataforma-decisao.decisions.input.v1
+    decisionsEvaluated: plataforma-decisao.decisions.evaluated.v1
+    connectorsUpdated: plataforma-decisao.connectors.updated.v1
+
+readiness:
+  requireSnapshot: true # RN-018: pod só entra no balanceamento após carregar snapshot DMN publicado
+
+heartbeat:
+  enabled: true
+  initialDelayMs: 1000
+  intervalMs: 10000
+  sendTimeoutMs: 2000
 
 audit:
   enabled: true
   includeTrace: true
   queueCapacity: 8192
+  # APP_AUDIT_MASKING_SALT deve ser injetado exclusivamente via Secret (envFromSecrets abaixo)
 
 asyncEvaluation:
-  enabled: false
+  enabled: false # [ALTERAR] ative true se o motor também consumir requisições assíncronas via Kafka
   allowedReplyTopics: plataforma-decisao.decisions.evaluated.v1
 
 connectors:
-  allowedHosts: ""
+  enrichmentConsumerAutoStartup: false # [ALTERAR] ative true se o motor tiver conectores vinculados no Portal
+  allowedHosts: "" # [ALTERAR] allowlist anti-SSRF, ex.: "api.bureau.sua-empresa.com"
   allowHttpLocal: false
 
 resources:
@@ -39,7 +70,7 @@ resources:
     memory: 1Gi
 
 topologySpread:
-  whenUnsatisfiable: DoNotSchedule
+  whenUnsatisfiable: DoNotSchedule # RN-018: distribuição obrigatória entre nós/zonas em PRD
 
 hpa:
   enabled: true
@@ -55,14 +86,17 @@ serviceMonitor:
   enabled: true
   interval: 15s
 
-# NUNCA versione segredos neste repositório. Referencie Secrets gerenciadas por
-# Azure Key Vault CSI (AKS) ou External Secrets Operator / AWS Secrets Manager (EKS).
-envFromSecrets: []
-  # - motor-credito-dmn-exemplo-secrets
+# NUNCA versione segredos neste repositório.
+# Referencie a Secret sincronizada pelo Azure Key Vault CSI (AKS) ou External Secrets / AWS Secrets Manager (EKS)
+# contendo no mínimo: APP_AUDIT_MASKING_SALT e credenciais SASL/TLS do Kafka (quando aplicável).
+envFromSecrets:
+  - motor-credito-dmn-exemplo-secrets # [ALTERAR] nome real da Secret no namespace de PRD
 
 serviceAccount:
-  create: false
-  name: ""
+  create: true
+  name: motor-credito-dmn-exemplo
   annotations: {}
-  # Azure Workload Identity: azure.workload.identity/client-id: "<CLIENT_ID>"
-  # AWS IRSA:                eks.amazonaws.com/role-arn: "arn:aws:iam::<ACCOUNT_ID>:role/motor-credito-dmn-exemplo"
+    # [ALTERAR - Azure AKS Workload Identity]
+    # azure.workload.identity/client-id: "<CLIENT_ID>"
+    # [ALTERAR - AWS EKS IRSA / Pod Identity]
+    # eks.amazonaws.com/role-arn: "arn:aws:iam::<ACCOUNT_ID>:role/motor-credito-dmn-exemplo-prod"

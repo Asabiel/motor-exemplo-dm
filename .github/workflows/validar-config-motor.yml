@@ -1,0 +1,39 @@
+name: Validar Configuração do Motor DMN
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validar-config-motor:
+    name: Validar Values de Ambiente e Guardrails PRD (DMN)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validar deploy/values-{dev,hml,prod}.yaml
+        run: node scripts/validate-values.mjs
+        # Em repositórios reais de produção, ative para bloquear placeholders:
+        # env:
+        #   STRICT_PROD_ENDPOINTS: "true"
+
+      - name: Publicar resumo da implantação
+        run: |
+          {
+            echo "### Motor Apache KIE DMN — Configuração validada"
+            echo "- **Service DNS esperado no \`decision-gateway\`:** \`motor-credito-dmn-exemplo-kie-runtime:8081\`"
+            echo "- **Fonte de modelo DMN/cenários/ML:** Portal + MongoDB (neste repo ficam apenas conexões e dimensionamento do pod)"
+            echo "- Antes de subir em PRD real, substitua os campos marcados com \`[ALTERAR]\` em \`deploy/values-*.yaml\` e ative \`STRICT_PROD_ENDPOINTS: \"true\"\`."
+          } >> "$GITHUB_STEP_SUMMARY"
