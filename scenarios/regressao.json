@@ -1,0 +1,70 @@
+[
+  {
+    "name": "perfil-vip",
+    "description": "Idade 35 (+250), renda 9500 (+400), relacionamento 48m (+150) e ambos produtos (+150) totalizam 950 -> APROVADO_VIP",
+    "input": {
+      "idade": 35,
+      "rendaMensal": 9500,
+      "relacionamentoMeses": 48,
+      "produtosAtivos": ["CONTA_CORRENTE", "INVESTIMENTOS"]
+    },
+    "expectedOutput": {
+      "PontuacaoPerfil": 650,
+      "BonusRelacionamento": 300,
+      "DecisaoCreditoFinal": "APROVADO_VIP"
+    },
+    "expectedMatched": true,
+    "enabled": true
+  },
+  {
+    "name": "perfil-aprovado",
+    "description": "Idade 30 (+250), renda 5000 (+250), relacionamento 24m (+75) e conta corrente (+50) totalizam 625 -> APROVADO",
+    "input": {
+      "idade": 30,
+      "rendaMensal": 5000,
+      "relacionamentoMeses": 24,
+      "produtosAtivos": ["CONTA_CORRENTE"]
+    },
+    "expectedOutput": {
+      "PontuacaoPerfil": 500,
+      "BonusRelacionamento": 125,
+      "DecisaoCreditoFinal": "APROVADO"
+    },
+    "expectedMatched": true,
+    "enabled": true
+  },
+  {
+    "name": "perfil-revisao",
+    "description": "Idade 28 (+250), renda 2200 (+0), relacionamento 18m (+75) e conta corrente (+50) totalizam 375 -> REVISAO",
+    "input": {
+      "idade": 28,
+      "rendaMensal": 2200,
+      "relacionamentoMeses": 18,
+      "produtosAtivos": ["CONTA_CORRENTE"]
+    },
+    "expectedOutput": {
+      "PontuacaoPerfil": 250,
+      "BonusRelacionamento": 125,
+      "DecisaoCreditoFinal": "REVISAO"
+    },
+    "expectedMatched": true,
+    "enabled": true
+  },
+  {
+    "name": "perfil-negado",
+    "description": "Idade 20 (+0), renda 1800 (+0), relacionamento 3m (+0) e sem produtos totalizam 0 -> NEGADO",
+    "input": {
+      "idade": 20,
+      "rendaMensal": 1800,
+      "relacionamentoMeses": 3,
+      "produtosAtivos": []
+    },
+    "expectedOutput": {
+      "PontuacaoPerfil": 0,
+      "BonusRelacionamento": 0,
+      "DecisaoCreditoFinal": "NEGADO"
+    },
+    "expectedMatched": true,
+    "enabled": true
+  }
+]

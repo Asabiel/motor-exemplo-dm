@@ -1,0 +1,41 @@
+# Consumido pelo Helm Chart central da plataforma (oci://<registry>/charts/decision-engine-runtime)
+# via ArgoCD ou Flux v2 no cluster Kubernetes (Azure AKS / AWS EKS).
+
+engineKey: motor-credito-dmn-exemplo
+engineType: APACHE_KIE_DMN
+tenantId: default
+
+image:
+  repository: ghcr.io/plataforma-decisao/kie-engine-runtime
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+controlPlaneUrl: http://control-plane.plataforma-decisao-hml.svc.cluster.local:8080
+kafkaBootstrapServers: kafka-bootstrap.infra-hml.svc.cluster.local:9092
+readinessRequireSnapshot: true
+
+resources:
+  requests:
+    cpu: 350m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+topologySpread:
+  whenUnsatisfiable: ScheduleAnyway
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 60
+
+pdb:
+  enabled: true
+  minAvailable: 1
+
+serviceMonitor:
+  enabled: true
+  interval: 15s

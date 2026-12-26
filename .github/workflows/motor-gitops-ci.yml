@@ -1,0 +1,73 @@
+name: Motor DMN GitOps CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-motor:
+    name: Validar Contrato, DMN (Anti-XXE / XML), Cenários e Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validar engine.yaml, DMN (anti-XXE), cenários e deploy/values-*.yaml
+        run: node scripts/validate-engine.mjs
+
+      - name: Validar XML bem-formado do modelo DMN
+        run: |
+          python3 - <<'PY'
+          import glob, sys
+          import xml.etree.ElementTree as ET
+          files = sorted(glob.glob("rules/*.dmn"))
+          if not files:
+              sys.exit("Nenhum arquivo .dmn encontrado em rules/.")
+          for path in files:
+              tree = ET.parse(path)
+              root = tree.getroot()
+              print(f"OK XML: {path} (root={root.tag})")
+          PY
+
+  sync-control-plane-gitops:
+    name: Sincronizar Draft DMN no Control Plane (Webhook US-030)
+    runs-on: ubuntu-latest
+    needs: [validate-motor]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    env:
+      CONTROL_PLANE_URL: ${{ vars.CONTROL_PLANE_URL }}
+      GITOPS_CONFIG_ID: ${{ vars.GITOPS_CONFIG_ID }}
+      GITOPS_WEBHOOK_SECRET: ${{ secrets.GITOPS_WEBHOOK_SECRET }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Disparar webhook GitOps HMAC-SHA256
+        run: |
+          if [ -z "$CONTROL_PLANE_URL" ] || [ -z "$GITOPS_CONFIG_ID" ] || [ -z "$GITOPS_WEBHOOK_SECRET" ]; then
+            {
+              echo "### Sincronização GitOps ignorada (ambiente ainda não conectado)"
+              echo "Configure no repositório para ativar o envio automático ao Control Plane:"
+              echo "- **Variables:** \`CONTROL_PLANE_URL\`, \`GITOPS_CONFIG_ID\`"
+              echo "- **Secrets:** \`GITOPS_WEBHOOK_SECRET\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "Variáveis/secret do Control Plane não configuradas; etapa ignorada com sucesso."
+            exit 0
+          fi
+          node scripts/sync-gitops-webhook.mjs
